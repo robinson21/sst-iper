@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=no">
+<meta name="theme-color" content="#003B73">
+<meta name="description" content="Gestion Preventiva de Riesgos Laborales - Matriz IPER y Mapa de Riesgos">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="SST">
+
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23003B73' width='32' height='32' rx='4'/%3E%3Cpath fill='white' d='M16 4L6 10v12l10 6 10-6V10L16 4z'/%3E%3C/svg%3E" sizes="32x32">
+
+<title>SST Chile - IPER & Mapa de Riesgos</title>
+
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
+* { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: #1e293b; }
+::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+.fade-in { animation: fadeIn 0.3s ease-out; }
+.sidebar-desktop { display: none; }
+.mobile-nav { display: flex; }
+@media (min-width: 1024px) { .sidebar-desktop { display: flex !important; position: relative !important; width: 280px !important; transform: none !important; } .mobile-nav { display: none !important; } }
+html, body { overscroll-behavior-y: none; }
+</style>
+</head>
+<body class="bg-slate-950 text-slate-200 min-h-screen">
+<div id="root"></div>
+<script type="text/babel">
+const {useState, useEffect, useRef, useCallback, useMemo} = React;
+
+/* ================================================
+   UTILIDADES
+   ================================================ */
+const generateId = () => Date.now().toString(36) + Math.random().toString(36).substr(2, 5);
+
+const getClassification = (nivel) => {
+  if (nivel >= 17) return {text: 'CRITICO', color: '#ef4444', bg: 'bg-red-600'};
+  if (nivel >= 10) return {text: 'ALTO', color: '#f97316', bg: 'bg-orange-500'};
+  if (nivel >= 5) return {text: 'MEDIO', color: '#eab308', bg: 'bg-yellow-500'};
+  return {text: 'BAJO', color: '#22c55e', bg: 'bg-green-500'};
+};
+
+const calculateRisk = (severidad, probabilidad) => {
+  const nivel = severidad * probabilidad;
+  return {nivel, ...getClassification(nivel)};
+};
+
+/* ================================================
+   DATA DEMO
+   ================================================ */
+const DEMO_RIESGOS = [
+  {id:'1', area:'Operaciones', proceso:'Almacenamiento', actividad:'Carga de combustible', peligro:'Derrame de combustible', riesgo:'Incendio', consecuencia:'Quemaduras graves', severidad:5, probabilidad:3, nivel:15, clasificacion:'ALTO', controles:'Procedimiento de carga, detector de derrames, extintores cercanos', responsable:'Jefe de Operaciones'},
+  {id:'2', area:'Mantencion', proceso:'Reparacion electrica', actividad:'Trabajo en lineas energizadas', peligro:'Contacto electrico', riesgo:'Electrocucion', consecuencia:'Muerte', severidad:5, probabilidad:2, nivel:10, clasificacion:'ALTO', controles:'Bloqueo/etiquetado, EPP dielectrico, permiso de trabajo', responsable:'Encargado Electrico'},
+  {id:'3', area:'Operaciones', proceso:'Distribucion', actividad:'Transporte de combustible', peligro:'Accidente de transito', riesgo:'Colision vehicular', consecuencia:'Lesiones multiples', severidad:4, probabilidad:3, nivel:12, clasificacion:'ALTO', controles:'GPS, capacitacion conductores, check list pre-ruta', responsable:'Jefe de Flota'},
+  {id:'4', area:'Administracion', proceso:'Oficina', actividad:'Uso de computador', peligro:'Postura prolongada', riesgo:'TME', consecuencia:'Lumbalgia, tunel carpiano', severidad:2, probabilidad:4, nivel:8, clasificacion:'MEDIO', controles:'Silla ergonomica, pausas activas', responsable:'Prevencionista'},
+  {id:'5', area:'Operaciones', proceso:'Almacenamiento', actividad:'Trabajo en altura', peligro:'Caida a distinto nivel', riesgo:'Caida desde altura', consecuencia:'Fracturas, muerte', severidad:5, probabilidad:4, nivel:20, clasificacion:'CRITICO', controles:'Arnes, lineas de vida, barandas, permiso trabajo altura', responsable:'Jefe de Operaciones'},
+  {id:'6', area:'Mantencion', proceso:'Pintura', actividad:'Aplicacion de pintura', peligro:'Exposicion a solventes', riesgo:'Intoxicacion', consecuencia:'Dano sistema nervioso', severidad:4, probabilidad:2, nivel:8, clasificacion:'MEDIO', controles:'Ventilacion, mascarilla con filtro', responsable:'Encargado Pintura'},
+  {id:'7', area:'Operaciones', proceso:'Almacenamiento', actividad:'Inspeccion de estanques', peligro:'Atmosfera confinada', riesgo:'Asfixia', consecuencia:'Muerte', severidad:5, probabilidad:2, nivel:10, clasificacion:'ALTO', controles:'Deteccion de gases, ventilacion, vigilante', responsable:'Supervisor'},
+  {id:'8', area:'Administracion', proceso:'Oficina', actividad:'Jornada prolongada', peligro:'Sobrecarga mental', riesgo:'Estres laboral', consecuencia:'Burnout, ansiedad', severidad:3, probabilidad:4, nivel:12, clasificacion:'ALTO', controles:'Jornada legal, pausas, apoyo psicologico', responsable:'RRHH'},
+  {id:'9', area:'Mantencion', proceso:'Limpieza', actividad:'Limpieza de derrames', peligro:'Exposicion quimica', riesgo:'Dermatitis', consecuencia:'Lesion cutanea', severidad:2, probabilidad:3, nivel:6, clasificacion:'MEDIO', controles:'Guantes, procedimiento de limpieza, HDS', responsable:'Encargado Mantencion'},
+  {id:'10', area:'Operaciones', proceso:'Despacho', actividad:'Atencion al cliente', peligro:'Violencia laboral', riesgo:'Violencia', consecuencia:'Trauma psicologico', severidad:4, probabilidad:2, nivel:8, clasificacion:'MEDIO', controles:'Protocolo violencia laboral DS 44, camaras', responsable:'Prevencionista'},
+  {id:'11', area:'Administracion', proceso:'Oficina', actividad:'Circulacion por pasillos', peligro:'Superficie resbaladiza', riesgo:'Caida mismo nivel', consecuencia:'Esguince', severidad:1, probabilidad:3, nivel:3, clasificacion:'BAJO', controles:'Senalizacion, mantenimiento pisos', responsable:'Mantencion'},
+  {id:'12', area:'Operaciones', proceso:'Manipulacion', actividad:'Manipulacion de tambores', peligro:'Esfuerzo fisico', riesgo:'Lesion dorso-lumbar', consecuencia:'Hernia discal', severidad:3, probabilidad:2, nivel:6, clasificacion:'MEDIO', controles:'Carretilla, capacitacion en levantamiento', responsable:'Jefe de Operaciones'}
+];
+
+/* ================================================
+   ICONOS SST (SVG Inline)
+   ================================================ */
+const ICONOS_SST = [
+  {id:'incendio', nombre:'Incendio', color:'#ef4444', svg:<svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M12 2C10.5 5 6 10 6 14c0 3.31 2.69 6 6 6s6-2.69 6-6C18 10 13.5 5 12 2z"/></svg>},
+  {id:'electrico', nombre:'Electrico', color:'#f59e0b', svg:<svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>},
+  {id:'mecanico', nombre:'Mecanico', color:'#6b7280', svg:<svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3c-.46-4.17-3.77-7.48-7.94-7.94V1h-2v2.06C6.83 3.52 3.52 6.83 3.06 11H1v2h2.06c.46 4.17 3.77 7.48 7.94 7.94V23h2v-2.06c4.17-.46 7.48-3.77 7.94-7.94H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/></svg>},
+  {id:'quimico', nombre:'Quimico', color:'#10b981', svg:<svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M9 3L7 5v14c0 1.1.9 2 2 2h6c1.1 0 2-.9 2-2V5l-2-2H9zm3 13c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z"/></svg>},
+  {id:'biologico', nombre:'Biologico', color:'#8b5cf6', svg:<svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M12 2a2 2 0 100 4 2 2 0 000-4zm4 6c0 1.1-.9 2-2 2h-2v1h4c1.1 0 2 .9 2 2v2h-2v-2h-2v2h2v2h-2v2c0 1.1-.9 2-2 2s-2-.9-2-2v-2H8v-2h2v-2H6v2H4v-2c0-1.1.9-2 2-2h4V9.5C8 9.5 6 11 6 13.5V16c0 2.21 1.79 4 4 4h4c2.21 0 4-1.79 4-4v-2.5c0-2.5-2-4-2-4V8z"/></svg>},
+  {id:'ergonomico', nombre:'Ergonomico', color:'#3b82f6', svg:<svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>},
+  {id:'psicosocial', nombre:'Psicosocial', color:'#ec4899', svg:<svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm-1 8h4v2H10z"/></svg>},
+  {id:'transito', nombre:'Transito', color:'#f97316', svg:<svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.41 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5  11l1.5-4.5h11L19 11H5z"/></svg>},
+  {id:'caida', nombre:'Caida', color:'#dc2626', svg:<svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>},
+  {id:'extintor', nombre:'Extintor', color:'#ef4444', svg:<svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M12 2c-1.1 0-2 .9-2 2v1H7v2h10V5h-3V4c0-1.1-.9-2-2-2zm-4 6c-1.1 0-2 .9-2 2v6c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2v-6c0-1.1-.9-2-2-2H8z"/></svg>},
+  {id:'botiquin', nombre:'Botiquin', color:'#22c55e', svg:<svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-2h2v2zm0-4h-2V7h2v8z"/></svg>},
+  {id:'evacuacion', nombre:'Evacuacion', color:'#f59e0b', svg:<svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M10.09 15.59L11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5c-1.11 0-2 .9-2 2v4h2V5h14v14H5v-4H3v4c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/></svg>},
+  {id:'zona-segura', nombre:'Zona segura', color:'#16a34a', svg:<svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4m-2 12.24L7.41 10.6 6 12.12l5.3 5.3 7.12-7.11L17.7 8.7l-7.7 7.7z"/></svg>}
+];
+
+/* ================================================
+   COMPONENTE: ESTADISTICA & KPI
+   ================================================ */
+const SVG_STATS = <svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM9 17H7v-7h2v7zm4 0h-2V7h2v10zm4 0h-2v-4h2v4z"/></svg>;
+const SVG_WARNING = <svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>;
+const SVG_ALERT = <svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M12 2L1 21h22M12 6l7.53 13H4.47M11 10v4h2v-4m-2 6v2h2v-2"/></svg>;
+const SVG_CHECK = <svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>;
+const SVG_MENU = <svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg>;
+const SVG_CLOSE = <svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>;
+const SVG_SAVE = <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5"><path d="M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z"/></svg>;
+const SVG_EXPORT = <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>;
+
+const KPIs = ({riesgos}) => {
+  const total = riesgos.length;
+  const critico = riesgos.filter(r => r.nivel >= 17).length;
+  const alto = riesgos.filter(r => r.nivel >= 10 && r.nivel < 17).length;
+  const medio = riesgos.filter(r => r.nivel >= 5 && r.nivel < 10).length;
+  const bajo = riesgos.filter(r => r.nivel < 5).length;
+  const controlados = riesgos.filter(r => r.clasificacion === 'BAJO').length;
+  const porcentajeControl = total > 0 ? Math.round((controlados / total) * 100) : 0;
+
+  const kpiCards = [
+    {label:'Total Riesgos', value:total, icon:SVG_STATS, color:'bg-blue-600'},
+    {label:'Criticos', value:critico, icon:SVG_WARNING, color:'bg-red-600'},
+    {label:'Altos', value:alto, icon:SVG_ALERT, color:'bg-orange-500'},
+    {label:'Controlados', value:`${porcentajeControl}%`, icon:SVG_CHECK, color:'bg-green-600'}
+  ];
+
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
+      {kpiCards.map((kpi, idx) => (
+        <div key={idx} className={`${kpi.color} rounded-xl p-4 text-white`}>
+          <div className="mb-1">{kpi.icon}</div>
+          <div className="text-2xl font-bold">{kpi.value}</div>
+          <div className="text-xs opacity-80">{kpi.label}</div>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+const RiskDistribution = ({riesgos}) => {
+  const data = useMemo(() => {
+    const d = [
+      {label:'Bajo', value:riesgos.filter(r => r.nivel < 5).length, color:'bg-green-500'},
+      {label:'Medio', value:riesgos.filter(r => r.nivel >= 5 && r.nivel < 10).length, color:'bg-yellow-500'},
+      {label:'Alto', value:riesgos.filter(r => r.nivel >= 10 && r.nivel < 17).length, color:'bg-orange-500'},
+      {label:'Critico', value:riesgos.filter(r => r.nivel >= 17).length, color:'bg-red-600'}
+    ];
+    const max = Math.max(...d.map(i=>i.value),1);
+    return d.map(i => ({...i, width: `${(i.value / max) * 100}%`}));
+  }, [riesgos]);
+
+  return (
+    <div className="bg-slate-800 rounded-xl p-4 mb-6">
+      <h3 className="text-lg font-bold text-white mb-4">Distribucion de Riesgos</h3>
+      <div className="space-y-2">
+        {data.map((item) => (
+          <div key={item.label} className="flex items-center gap-2">
+            <div className="w-24 text-sm text-slate-300">{item.label}</div>
+            <div className="flex-1 bg-slate-700 rounded-full h-6 overflow-hidden">
+              <div className={`${item.color} h-full transition-all duration-500`} style={{width:item.width}}></div>
+            </div>
+            <div className="w-8 text-right text-sm">{item.value}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+/* ================================================
+   COMPONENTE: DASHBOARD
+   ================================================ */
+const Dashboard = ({riesgos}) => {
+  return ( 
+    <div className="fade-in">
+      <KPIs riesgos={riesgos} />
+      <RiskDistribution riesgos={riesgos} />
+      <div className="bg-slate-800 rounded-xl p-4 mb-6">
+        <h3 className="text-lg font-bold text-white mb-4">Resumen de Riesgos</h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-slate-400 border-b border-slate-700">
+                <th className="p-2">Area</th>
+                <th className="p-2">Riesgo</th>
+                <th className="p-2">Nivel</th>
+                <th className="p-2">Clasificacion</th>
+              </tr>
+            </thead>
+            <tbody>
+              {riesgos.slice(0,10).map(r => (
+                <tr key={r.id} className="border-b border-slate-700/50">
+                  <td className="p-2">{r.area}</td>
+                  <td className="p-2">{r.riesgo}</td>
+                  <td className="p-2 font-bold">{r.nivel}</td>
+                  <td className="p-2">
+                    <span className={`${getClassification(r.nivel).bg} text-white text-xs px-2 py-1 rounded`}>
+                      {r.clasificacion}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div className="bg-slate-800 rounded-xl p-4">
+        <h3 className="text-lg font-bold text-white mb-4">Grafico de Riesgos</h3>
+        <div className="flex items-end justify-between h-40 gap-2">
+          {['BAJO','MEDIO','ALTO','CRITICO'].map((label, i) => {
+            const count = riesgos.filter(r => r.clasificacion === label).length;
+            const max = Math.max(...['BAJO','MEDIO','ALTO','CRITICO'].map(l => riesgos.filter(r => r.clasificacion === l).length), 1);
+            const colors = ['bg-green-500','bg-yellow-500','bg-orange-500','bg-red-600'];
+            return (
+              <div key={label} className="flex-1 flex flex-col items-center gap-1">
+                <div className="text-xs text-slate-400">{count}</div>
+                <div className={`w-full ${colors[i]} rounded-t transition-all duration-500`} style={{height:`${(count/max)*100}%`, minHeight:'4px'}}></div>
+                <div className="text-xs text-slate-300 text-center">{label}</div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ================================================
+   COMPONENTE: FORMULARIO IPER
+   ================================================ */
+const IPERForm = ({onSave, onCancel}) => {
+  const [form, setForm] = useState({
+    area:'', proceso:'', actividad:'', peligro:'', riesgo:'', consecuencia:'', severidad:3, probabilidad:3, controles:'', responsable:''
+  });
+  const [preview, setPreview] = useState(null);
+
+  const handleChange = (e) => {
+    const {name, value} = e.target;
+    setForm(prev => {
+      const next = {...prev, [name]: name === 'severidad' || name === 'probabilidad' ? parseInt(value) : value};
+      if (name === 'severidad' || name === 'probabilidad') {
+        const risk = calculateRisk(parseInt(name === 'severidad' ? value : next.severidad), parseInt(name === 'probabilidad' ? value : next.probabilidad));
+        setPreview(risk);
+      }
+      return next;
+    });
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    const risk = calculateRisk(form.severidad, form.probabilidad);
+    onSave({...form, ...risk, id: generateId(), nivel: risk.nivel, clasificacion: risk.text});
+  };
+
+  return (
+    <div className="bg-slate-800 rounded-xl p-6 mb-6 fade-in">
+      <h3 className="text-lg font-bold text-white mb-4">Nuevo Riesgo IPER</h3>
+      <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label className="block text-sm text-slate-400 mb-1">Area</label>
+          <input name="area" value={form.area} onChange={handleChange} className="w-full bg-slate-700 rounded-lg p-2.5 text-white border border-slate-600 focus:border-blue-500 focus:outline-none" required />
+        </div>
+        <div>
+          <label className="block text-sm text-slate-400 mb-1">Proceso</label>
+          <input name="proceso" value={form.proceso} onChange={handleChange} className="w-full bg-slate-700 rounded-lg p-2.5 text-white border border-slate-600 focus:border-blue-500 focus:outline-none" required />
+        </div>
+        <div>
+          <label className="block text-sm text-slate-400 mb-1">Actividad</label>
+          <input name="actividad" value={form.actividad} onChange={handleChange} className="w-full bg-slate-700 rounded-lg p-2.5 text-white border border-slate-600 focus:border-blue-500 focus:outline-none" required />
+        </div>
+        <div>
+          <label className="block text-sm text-slate-400 mb-1">Peligro</label>
+          <input name="peligro" value={form.peligro} onChange={handleChange} className="w-full bg-slate-700 rounded-lg p-2.5 text-white border border-slate-600 focus:border-blue-500 focus:outline-none" required />
+        </div>
+        <div>
+          <label className="block text-sm text-slate-400 mb-1">Riesgo</label>
+          <input name="riesgo" value={form.riesgo} onChange={handleChange} className="w-full bg-slate-700 rounded-lg p-2.5 text-white border border-slate-600 focus:border-blue-500 focus:outline-none" required />
+        </div>
+        <div>
+          <label className="block text-sm text-slate-400 mb-1">Consecuencia</label>
+          <input name="consecuencia" value={form.consecuencia} onChange={handleChange} className="w-full bg-slate-700 rounded-lg p-2.5 text-white border border-slate-600 focus:border-blue-500 focus:outline-none" required />
+        </div>
+        <div>
+          <label className="block text-sm text-slate-400 mb-1">Severidad (1-5)</label>
+          <input type="range" name="severidad" min="1" max="5" value={form.severidad} onChange={handleChange} className="w-full accent-blue-500" />
+          <div className="text-center text-sm">{form.severidad}</div>
+        </div>
+        <div>
+          <label className="block text-sm text-slate-400 mb-1">Probabilidad (1-5)</label>
+          <input type="range" name="probabilidad" min="1" max="5" value={form.probabilidad} onChange={handleChange} className="w-full accent-blue-500" />
+          <div className="text-center text-sm">{form.probabilidad}</div>
+        </div>
+        <div className="md:col-span-2">
+          <label className="block text-sm text-slate-400 mb-1">Controles</label>
+          <textarea name="controles" value={form.controles} onChange={handleChange} rows="2" className="w-full bg-slate-700 rounded-lg p-2.5 text-white border border-slate-600 focus:border-blue-500 focus:outline-none" />
+        </div>
+        <div className="md:col-span-2">
+          <label className="block text-sm text-slate-400 mb-1">Responsable</label>
+          <input name="responsable" value={form.responsable} onChange={handleChange} className="w-full bg-slate-700 rounded-lg p-2.5 text-white border border-slate-600 focus:border-blue-500 focus:outline-none" />
+        </div>
+        {preview && (
+          <div className="md:col-span-2 p-4 bg-slate-700 rounded-lg">
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-slate-300">Nivel de riesgo calculado:</span>
+              <span className={`${preview.bg} text-white px-3 py-1 rounded font-bold`}>{preview.text} ({preview.nivel})</span>
+            </div>
+          </div>
+        )}
+        <div className="md:col-span-2 flex gap-3">
+          <button type="submit" className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2.5 rounded-lg font-medium transition-colors">Guardar</button>
+          <button type="button" onClick={onCancel} className="bg-slate-700 hover:bg-slate-600 text-white px-6 py-2.5 rounded-lg font-medium transition-colors">Cancelar</button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
+/* ================================================
+   COMPONENTE: TABLA IPER
+   ================================================ */
+const IPERTabla = ({riesgos, setRiesgos}) => {
+  const [showForm, setShowForm] = useState(false);
+  const [filterArea, setFilterArea] = useState('');
+  const [filterClasif, setFilterClasif] = useState('');
+  const areas = [...new Set(riesgos.map(r => r.area))];
+
+  const filtered = riesgos.filter(r => {
+    return (!filterArea || r.area === filterArea) && (!filterClasif || r.clasificacion === filterClasif);
+  });
+
+  const handleDelete = (id) => {
+    if (confirm('Eliminar este riesgo?')) {
+      setRiesgos(prev => prev.filter(r => r.id !== id));
+    }
+  };
+
+  const exportExcel = () => {
+    const data = filtered.map(r => ({
+      Area: r.area, Proceso: r.proceso, Actividad: r.actividad, Peligro: r.peligro, Riesgo: r.riesgo,
+      Consecuencia: r.consecuencia, Severidad: r.severidad, Probabilidad: r.probabilidad, Nivel: r.nivel, Clasificacion: r.clasificacion, Controles: r.controles, Responsable: r.responsable
+    }));
+    const ws = XLSX.utils.json_to_sheet(data);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Matriz IPER');
+    XLSX.writeFile(wb, 'matriz_iper.xlsx');
+  };
+
+  return (
+    <div className="fade-in">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <h2 className="text-xl font-bold text-white">Matriz IPER</h2>
+        <div className="flex flex-wrap gap-2">
+          <button onClick={() => setShowForm(true)} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors">Nuevo Riesgo</button>
+          <button onClick={exportExcel} className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors">Exportar Excel</button>
+        </div>
+      </div>
+      {showForm && <IPERForm onSave={r => { setRiesgos([r, ...riesgos]); setShowForm(false); }} onCancel={() => setShowForm(false)} />}
+      <div className="flex flex-wrap gap-3 mb-4">
+        <select value={filterArea} onChange={e => setFilterArea(e.target.value)} className="bg-slate-700 text-white rounded-lg p-2 text-sm border border-slate-600">
+          <option value="">Todos las Areas</option>
+          {areas.map(a => <option key={a} value={a}>{a}</option>)}
+        </select>
+        <select value={filterClasif} onChange={e => setFilterClasif(e.target.value)} className="bg-slate-700 text-white rounded-lg p-2 text-sm border border-slate-600">
+          <option value="">Todas las Clasificaciones</option>
+          <option value="BAJO">Bajo</option>
+          <option value="MEDIO">Medio</option>
+          <option value="ALTO">Alto</option>
+          <option value="CRITICO">Critico</option>
+        </select>
+      </div>
+      <div className="bg-slate-800 rounded-xl overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-slate-400 border-b border-slate-700 bg-slate-900/50">
+              <th className="p-3">Area</th>
+              <th className="p-3">Riesgo</th>
+              <th className="p-3">Nivel</th>
+              <th className="p-3">Clasificacion</th>
+              <th className="p-3">Controles</th>
+              <th className="p-3">Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map(r => (
+              <tr key={r.id} className="border-b border-slate-700/50 hover:bg-slate-700/30">
+                <td className="p-3">{r.area}</td>
+                <td className="p-3">{r.riesgo}</td>
+                <td className="p-3 font-bold">{r.nivel}</td>
+                <td className="p-3">
+                  <span className={`${getClassification(r.nivel).bg} text-white text-xs px-2 py-1 rounded`}>{r.clasificacion}</span>
+                </td>
+                <td className="p-3 max-w-xs truncate">{r.controles}</td>
+                <td className="p-3">
+                  <button onClick={() => handleDelete(r.id)} className="text-red-400 hover:text-red-300 text-sm">Eliminar</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {filtered.length === 0 && <div className="p-8 text-center text-slate-400">No se encontraron riesgos</div>}
+      </div>
+    </div>
+  );
+};
+
+/* ================================================
+   COMPONENTE: MAPA DE RIESGOS
+   ================================================ */
+const MapaRiesgos = () => {
+  const containerRef = useRef(null);
+  const [mapImage, setMapImage] = useState(() => localStorage.getItem('sst_map_image') || null);
+  const [icons, setIcons] = useState(() => {
+    const saved = localStorage.getItem('sst_map_icons');
+    return saved ? JSON.parse(saved) : [];
+  });
+  const [zoom, setZoom] = useState(1);
+  const [selectedIcon, setSelectedIcon] = useState(null);
+  const [dragging, setDragging] = useState(null);
+  const [offset, setOffset] = useState({x:0, y:0});
+
+  useEffect(() => {
+    localStorage.setItem('sst_map_icons', JSON.stringify(icons));
+  }, [icons]);
+
+  const handleFile = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = (ev) => { setMapImage(ev.target.result); localStorage.setItem('sst_map_image', ev.target.result); };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const addIcon = (icono) => {
+    setIcons(prev => [...prev, {...icono, uid: generateId(), x: 50 + Math.random()*50, y: 50 + Math.random()*50}]);
+  };
+
+  const removeIcon = (uid) => { setIcons(prev => prev.filter(i => i.uid !== uid)); };
+  const duplicateIcon = (icon) => { setIcons(prev => [...prev, {...icon, uid: generateId(), x: icon.x + 20, y: icon.y + 20}]); };
+
+  const getEventPos = (e) => {
+    const rect = containerRef.current.getBoundingClientRect();
+    if (e.touches && e.touches.length > 0) {
+      return { x: (e.touches[0].clientX - rect.left) / zoom, y: (e.touches[0].clientY - rect.top) / zoom };
+    }
+    return { x: (e.clientX - rect.left) / zoom, y: (e.clientY - rect.top) / zoom };
+  };
+
+  const onPointerDown = (e, icon) => {
+    e.stopPropagation();
+    setDragging(icon.uid);
+    const pos = getEventPos(e);
+    setOffset({x: pos.x - icon.x, y: pos.y - icon.y});
+  };
+
+  const onPointerMove = (e) => {
+    if (!dragging) return;
+    e.preventDefault();
+    const pos = getEventPos(e);
+    setIcons(prev => prev.map(i => i.uid === dragging ? {...i, x: pos.x - offset.x, y: pos.y - offset.y} : i));
+  };
+
+  const onPointerUp = () => { setDragging(null); };
+
+  const exportPDF = async () => {
+    if (!containerRef.current) return;
+    const canvas = await html2canvas(containerRef.current);
+    const imgData = canvas.toDataURL('image/png');
+    const pdf = new jspdf.jsPDF();
+    const imgProps = pdf.getImageProperties(imgData);
+    const pdfW = pdf.internal.pageSize.getWidth();
+    const pdfH = (imgProps.height * pdfW) / imgProps.width;
+    pdf.addImage(imgData, 'PNG', 0, 0, pdfW, pdfH);
+    pdf.save('mapa_riesgos.pdf');
+  };
+
+  return (
+    <div className="fade-in">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <h2 className="text-xl font-bold text-white">Mapa de Riesgos</h2>
+        <div className="flex gap-2">
+          <label className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium cursor-pointer transition-colors">
+            Cargar Plano
+            <input type="file" accept="image/*" onChange={handleFile} className="hidden" />
+          </label>
+          <button onClick={() => setZoom(z => Math.min(z + 0.2, 3))} className="bg-slate-700 hover:bg-slate-600 text-white px-3 py-2 rounded-lg text-sm">+</button>
+          <button onClick={() => setZoom(z => Math.max(z - 0.2, 0.5))} className="bg-slate-700 hover:bg-slate-600 text-white px-3 py-2 rounded-lg text-sm">-</button>
+          <button onClick={exportPDF} className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg text-sm font-medium">Exportar PDF</button>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2 mb-4">
+        {ICONOS_SST.map(icon => (
+          <button key={icon.id} onClick={() => addIcon(icon)} className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-white px-3 py-2 rounded-lg text-sm border border-slate-700 transition-colors">
+            <span style={{color: icon.color}}>{icon.svg}</span>
+            {icon.nombre}
+          </button>
+        ))}
+      </div>
+      <div 
+        ref={containerRef} 
+        onMouseMove={onPointerMove} 
+        onMouseUp={onPointerUp} 
+        onMouseLeave={onPointerUp}
+        onTouchMove={onPointerMove} 
+        onTouchEnd={onPointerUp}
+        className="relative bg-slate-900 border border-slate-700 rounded-xl overflow-hidden" 
+        style={{height:'500px', touchAction:'none'}}
+      >
+        {mapImage ? (
+          <img src={mapImage} alt="Mapa" className="absolute inset-0 w-full h-full object-contain" style={{transform: `scale(${zoom})`, transformOrigin: 'top left'}} />
+        ) : (
+          <div className="absolute inset-0 flex items-center justify-center text-slate-500">Cargue un plano para comenzar</div>
+        )}
+        <div className="absolute inset-0" style={{transform: `scale(${zoom})`, transformOrigin: 'top left'}}>
+          {icons.map(icon => (
+            <div 
+              key={icon.uid} 
+              onMouseDown={(e) => onPointerDown(e, icon)} 
+              onTouchStart={(e) => onPointerDown(e, icon)}
+              className="absolute cursor-move flex flex-col items-center" 
+              style={{left:`${icon.x}px`, top:`${icon.y}px`, color: icon.color}}
+            >
+              {icon.svg}
+              <div className="absolute -bottom-6 left-1/2 -translate-x-1/2 flex gap-1 opacity-0 hover:opacity-100 transition-opacity bg-slate-800 rounded px-1">
+                <button onClick={(e) => { e.stopPropagation(); duplicateIcon(icon); }} className="text-white text-[10px] px-1">Dup</button>
+                <button onClick={(e) => { e.stopPropagation(); removeIcon(icon.uid); }} className="text-red-400 text-[10px] px-1">Del</button>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="absolute bottom-2 right-2 bg-slate-800/80 px-3 py-1 rounded text-xs text-slate-300">Zoom: {Math.round(zoom*100)}%</div>
+      </div>
+    </div>
+  );
+};
+
+/* ================================================
+   COMPONENTE: EMPRESA
+   ================================================ */
+const Empresa = ({empresa, setEmpresa}) => {
+  const [name, setName] = useState(empresa);
+  return (
+    <div className="fade-in">
+      <h2 className="text-xl font-bold text-white mb-4">Empresa</h2>
+      <div className="bg-slate-800 rounded-xl p-6">
+        <label className="block text-sm text-slate-400 mb-2">Nombre de la Empresa</label>
+        <input value={name} onChange={e => setName(e.target.value)} className="w-full bg-slate-700 rounded-lg p-2.5 text-white border border-slate-600 focus:border-blue-500 focus:outline-none mb-4" />
+        <button onClick={() => setEmpresa(name)} className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2.5 rounded-lg font-medium transition-colors">Guardar Cambios</button>
+      </div>
+    </div>
+  );
+};
+
+/* ================================================
+   APLICACION PRINCIPAL
+   ================================================ */
+const App = () => {
+  const [page, setPage] = useState('dashboard');
+  const [riesgos, setRiesgos] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('sst_riesgos');
+      if (saved) return JSON.parse(saved);
+    }
+    return DEMO_RIESGOS;
+  });
+  const [empresa, setEmpresa] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('sst_empresa');
+      return saved || 'ESMAX S.A.';
+    }
+    return 'ESMAX S.A.';
+  });
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('sst_riesgos', JSON.stringify(riesgos));
+    }
+  }, [riesgos]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('sst_empresa', empresa);
+    }
+  }, [empresa]);
+
+  useEffect(() => {
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('sw.js')
+          .then(reg => console.log('SW registered:', reg.scope))
+          .catch(err => console.log('SW registration failed:', err));
+      });
+    }
+  }, []);
+
+  const menuItems = [
+    {id:'dashboard', label:'Dashboard'},
+    {id:'iper', label:'Matriz IPER'},
+    {id:'mapa', label:'Mapa de Riesgos'},
+    {id:'empresa', label:'Empresa'}
+  ];
+
+  return (
+    <div className="min-h-screen bg-slate-950 flex">
+      {/* Mobile Header */}
+      <div className="lg:hidden fixed top-0 inset-x-0 bg-slate-900 border-b border-slate-800 z-50 h-14 flex items-center px-4 justify-between">
+        <div className="flex items-center gap-2">
+          <span className="text-xl font-bold text-white">SST</span>
+          <span className="text-sm text-slate-400 hidden sm:inline">{empresa}</span>
+        </div>
+        <button onClick={() => setShowMobileMenu(!showMobileMenu)} className="text-white p-2">
+          {showMobileMenu ? SVG_CLOSE : SVG_MENU}
+        </button>
+      </div>
+      
+      {/* Mobile Menu Overlay */}
+      {showMobileMenu && (
+        <div className="lg:hidden fixed inset-0 bg-slate-900/95 z-40 pt-16">
+          <nav className="p-4">
+            {menuItems.map(item => (
+              <button key={item.id} onClick={() => { setPage(item.id); setShowMobileMenu(false); }} className={`block w-full text-left px-4 py-3 rounded-lg mb-2 ${page === item.id ? 'bg-blue-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`}>
+                {item.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+      )}
+
+      {/* Desktop Sidebar */}
+      <div className="hidden lg:flex flex-col w-64 bg-slate-900 border-r border-slate-800 min-h-screen">
+        <div className="p-4 border-b border-slate-800">
+          <h1 className="text-xl font-bold text-white">SST Chile</h1>
+          <p className="text-xs text-slate-400 mt-1">{empresa}</p>
+        </div>
+        <nav className="flex-1 p-4">
+          {menuItems.map(item => (
+            <button key={item.id} onClick={() => setPage(item.id)} className={`block w-full text-left px-4 py-3 rounded-lg mb-2 ${page === item.id ? 'bg-blue-600 text-white' : 'text-slate-300 hover:bg-slate-800'}`}>
+              {item.label}
+            </button>
+          ))}
+        </nav>
+      </div>
+
+      {/* Main Content */}
+      <div className="flex-1 p-4 lg:p-8 pt-20 lg:pt-8">
+        {page === 'dashboard' && <Dashboard riesgos={riesgos} />}
+        {page === 'iper' && <IPERTabla riesgos={riesgos} setRiesgos={setRiesgos} />}
+        {page === 'mapa' && <MapaRiesgos />}
+        {page === 'empresa' && <Empresa empresa={empresa} setEmpresa={setEmpresa} />}
+      </div>
+    </div>
+  );
+};
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
+</script>
+</body>
+</html>

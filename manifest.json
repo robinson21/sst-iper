@@ -1,0 +1,39 @@
+{
+  "name": "SST Chile - IPER y Mapa de Riesgos",
+  "short_name": "SST",
+  "description": "Gestión preventiva de riesgos laborales - Matriz IPER y Mapa de Riesgos",
+  "start_url": "/sst-pwa/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#003B73",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect fill='%23003B73' width='192' height='192' rx='24'/%3E%3Ctext x='96' y='120' font-size='80' text-anchor='middle' fill='white'%3E%F0%9F%9B%A1%3C/text%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect fill='%23003B73' width='512' height='512' rx='48'/%3E%3Ctext x='256' y='320' font-size='220' text-anchor='middle' fill='white'%3E%F0%9F%9B%A1%3C/text%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml"
+    }
+  ],
+  "categories": ["productivity", "utilities"],
+  "screenshots": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1080' height='1920'%3E%3Crect fill='%231a1a2e' width='1080' height='1920'/%3E%3Ctext x='540' y='960' font-size='60' text-anchor='middle' fill='white'%3ESST Dashboard%3C/text%3E%3C/svg%3E",
+      "sizes": "1080x1920",
+      "type": "image/svg+xml",
+      "form_factor": "narrow",
+      "label": "Dashboard SST"
+    },
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1920' height='1080'%3E%3Crect fill='%231a1a2e' width='1920' height='1080'/%3E%3Ctext x='960' y='540' font-size='80' text-anchor='middle' fill='white'%3EMatriz IPER%3C/text%3E%3C/svg%3E",
+      "sizes": "1920x1080",
+      "type": "image/svg+xml",
+      "form_factor": "wide",
+      "label": "Matriz IPER Desktop"
+    }
+  ]
+}
